@@ -96,19 +96,24 @@ func (c *Client) Read(ctx context.Context, reads []Read) ([]Result, error) {
 	if len(wire) != len(reads) {
 		return nil, fmt.Errorf("jolokia: got %d responses for %d requests", len(wire), len(reads))
 	}
-	out := make([]Result, len(wire))
+	out := make([]Result, 0, len(wire))
 	for i, w := range wire {
-		if w.Status != http.StatusOK {
-			out[i].Err = fmt.Errorf("jolokia: %s: status %d: %s", reads[i].MBean, w.Status, w.Error)
-			continue
-		}
-		if err := json.Unmarshal(w.Value, &out[i].Value); err != nil {
-			out[i].Err = fmt.Errorf("jolokia: %s: %w", reads[i].MBean, err)
-			continue
-		}
-		if w.Timestamp > 0 {
-			out[i].Timestamp = time.Unix(w.Timestamp, 0)
-		}
+		out = append(out, decode(reads[i].MBean, w)) // #nosec G602 -- len(wire) == len(reads) is checked above
 	}
 	return out, nil
+}
+
+// decode turns one wire response into a Result.
+func decode(mbean string, w wireResponse) Result {
+	if w.Status != http.StatusOK {
+		return Result{Err: fmt.Errorf("jolokia: %s: status %d: %s", mbean, w.Status, w.Error)}
+	}
+	var r Result
+	if err := json.Unmarshal(w.Value, &r.Value); err != nil {
+		return Result{Err: fmt.Errorf("jolokia: %s: %w", mbean, err)}
+	}
+	if w.Timestamp > 0 {
+		r.Timestamp = time.Unix(w.Timestamp, 0)
+	}
+	return r
 }

@@ -47,7 +47,7 @@ func TestOutputValidation(t *testing.T) {
 	wrap := func(out string) string {
 		return strings.Replace(good, `[{"type":"stdout"}]`, "["+out+"]", 1)
 	}
-	for name, out := range map[string]string{
+	for name, out := range map[string]string{ // #nosec G101 -- test fixtures, no real credentials
 		"statsd ok":        `{"type":"statsd","address":"h:8125"}`,
 		"ganglia ok":       `{"type":"ganglia","address":"h:8649"}`,
 		"influx v2 ok":     `{"type":"influxdb","url":"http://h:8086","bucket":"b","token":"t"}`,
