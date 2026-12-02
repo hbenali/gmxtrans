@@ -42,3 +42,42 @@ func TestRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestOutputValidation(t *testing.T) {
+	wrap := func(out string) string {
+		return strings.Replace(good, `[{"type":"stdout"}]`, "["+out+"]", 1)
+	}
+	for name, out := range map[string]string{
+		"statsd ok":        `{"type":"statsd","address":"h:8125"}`,
+		"ganglia ok":       `{"type":"ganglia","address":"h:8649"}`,
+		"influx v2 ok":     `{"type":"influxdb","url":"http://h:8086","bucket":"b","token":"t"}`,
+		"influx v1 ok":     `{"type":"influxdb","url":"http://h:8086","database":"d"}`,
+		"kafka ok":         `{"type":"kafka","brokers":["h:9092"],"topic":"t"}`,
+		"statsd no addr":   `{"type":"statsd"}!`,
+		"influx both":      `{"type":"influxdb","url":"http://h","bucket":"b","database":"d"}!`,
+		"influx neither":   `{"type":"influxdb","url":"http://h"}!`,
+		"influx bad url":   `{"type":"influxdb","url":"h:8086","bucket":"b"}!`,
+		"influx token+env": `{"type":"influxdb","url":"http://h","bucket":"b","token":"x","tokenEnv":"Y"}!`,
+		"influx env unset": `{"type":"influxdb","url":"http://h","bucket":"b","tokenEnv":"GMX_UNSET_TOKEN"}!`,
+		"kafka no topic":   `{"type":"kafka","brokers":["h:9092"]}!`,
+		"graphite no port": `{"type":"graphite","address":"graphite.example.org"}!`,
+		"listen no port":   `{"type":"prometheus","listen":"9101"}!`,
+		"kafka bad broker": `{"type":"kafka","brokers":["h"],"topic":"t"}!`,
+		"listen ok":        `{"type":"prometheus","listen":":9101"}`,
+		"kafka no brokers": `{"type":"kafka","topic":"t"}!`,
+	} {
+		wantErr := strings.HasSuffix(out, "!")
+		_, err := Parse([]byte(wrap(strings.TrimSuffix(out, "!"))))
+		if (err != nil) != wantErr {
+			t.Errorf("%s: err=%v", name, err)
+		}
+	}
+}
+
+func TestInfluxTokenEnv(t *testing.T) {
+	t.Setenv("GMX_INFLUX_TOKEN", "abc")
+	c, err := Parse([]byte(strings.Replace(good, `{"type":"stdout"}`, `{"type":"influxdb","url":"http://h","bucket":"b","tokenEnv":"GMX_INFLUX_TOKEN"}`, 1)))
+	if err != nil || c.Outputs[0].Token != "abc" {
+		t.Fatalf("%v %+v", err, c)
+	}
+}

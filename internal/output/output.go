@@ -22,6 +22,14 @@ func New(c config.Output, stdout io.Writer) (Output, error) {
 	switch c.Type {
 	case "graphite":
 		return newGraphite(c), nil
+	case "statsd":
+		return newStatsd(c), nil
+	case "influxdb":
+		return newInflux(c), nil
+	case "ganglia":
+		return newGanglia(c), nil
+	case "kafka":
+		return newKafka(c)
 	case "prometheus":
 		return newPrometheus(c)
 	case "stdout":

@@ -1,6 +1,6 @@
 # gmxtrans
 
-A Go alternative to [jmxtrans](https://github.com/jmxtrans/jmxtrans): poll JMX MBeans on a schedule and ship the numbers to Graphite, Prometheus or stdout. One static binary (about 10 MB), no JVM, standard library only.
+A Go alternative to [jmxtrans](https://github.com/jmxtrans/jmxtrans): poll JMX MBeans on a schedule and ship the numbers to Graphite, StatsD, InfluxDB, Ganglia, Kafka, Prometheus or stdout. One static binary (about 10 MB), no JVM, standard library only.
 
 ## How it talks to JMX
 
@@ -40,7 +40,7 @@ JSON, close to jmxtrans' shape. Unknown fields are rejected, so typos fail loudl
 | `queries[].keys` | for composite attributes (`HeapMemoryUsage`), keep only these keys |
 | `queries[].resultAlias` | replaces the JMX domain in the metric name |
 | `queries[].typeNames` | MBean properties whose values are appended to the name (essential for patterns); empty = all properties |
-| `outputs[].type` | `graphite`, `prometheus` or `stdout` |
+| `outputs[].type` | `graphite`, `statsd`, `influxdb`, `ganglia`, `kafka`, `prometheus` or `stdout` |
 | `outputs[].name` | defaults to the type; needed to have two outputs of one type |
 
 Metric name: `<prefix>.<server>.<alias-or-domain>.<typeName values>.<attribute>[.<key>]`, for example `servers.tomcat1.memory.HeapMemoryUsage.used`. Numbers and booleans (as 0/1) are exported; strings and nulls are skipped.
@@ -49,12 +49,17 @@ Metric name: `<prefix>.<server>.<alias-or-domain>.<typeName values>.<attribute>[
 
 - **graphite**: `address` (`host:port`), optional `prefix`, `timeout`. Plaintext protocol, one short TCP connection per poll.
 - **prometheus**: `listen` (`:9101`), optional `prefix`, `ttl` (default `5m`). Serves `/metrics`; every series is a gauge labelled `server`. A series not refreshed within `ttl` disappears instead of reporting a stale value. No TLS or auth on the listener: bind it to a trusted interface.
+- **statsd**: `address` (UDP `host:port`), optional `prefix`. Every metric is a gauge (`path:value|g`), packed into datagrams under 1400 bytes. UDP is fire and forget, so delivery is not confirmed.
+- **influxdb**: `url` plus either `bucket` (+ `org`, `token`/`tokenEnv`) for InfluxDB 2, or `database` (+ `username`, `password`/`passwordEnv`) for 1.x. Line protocol with a `server` tag; the metric name is the measurement and the field is `value`, or set `measurement` to use one measurement with one field per metric.
+- **ganglia**: `address` (gmond UDP `host:port`), optional `prefix`. Sends gmetric metadata and value packets with the server name as the spoofed host.
+- **kafka**: `brokers`, `topic` (must exist; topics are not auto-created), optional `prefix`. One JSON record per metric, `{"server","name","value","time"}`, keyed by server; the write waits for the broker's acknowledgement.
 - **stdout**: Graphite-format lines, to try a configuration.
+
+`prometheus` is pull based, so it is only useful in the default long-running mode, not with `-once`.
 
 ## Differences from jmxtrans
 
 - Reads through Jolokia, not RMI/JMXMP: no direct `service:jmx:rmi` URLs.
-- Outputs: Graphite, Prometheus, stdout. No Ganglia, StatsD, InfluxDB, Kafka, etc. yet.
 - No directory of JSON files, no Groovy/`typeNames` regex substitution, no query-level `outputWriters`; use `servers[].outputs`.
 
 ## Development

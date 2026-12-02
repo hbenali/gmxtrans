@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -78,12 +79,28 @@ type Query struct {
 // Output is one destination.
 type Output struct {
 	Name    string   `json:"name"` // defaults to Type
-	Type    string   `json:"type"` // graphite | prometheus | stdout
+	Type    string   `json:"type"` // graphite | statsd | influxdb | ganglia | kafka | prometheus | stdout
 	Address string   `json:"address"`
 	Prefix  string   `json:"prefix"`
 	Listen  string   `json:"listen"`
 	TTL     Duration `json:"ttl"`
 	Timeout Duration `json:"timeout"`
+
+	// influxdb: v2 needs url+bucket(+org, token); v1 needs url+database.
+	URL         string `json:"url"`
+	Org         string `json:"org"`
+	Bucket      string `json:"bucket"`
+	Database    string `json:"database"`
+	Token       string `json:"token"`
+	TokenEnv    string `json:"tokenEnv"` // read the token from this environment variable
+	Username    string `json:"username"`
+	Password    string `json:"password"`
+	PasswordEnv string `json:"passwordEnv"`
+	Measurement string `json:"measurement"` // influxdb: fixed measurement name; default = metric name
+
+	// kafka
+	Brokers []string `json:"brokers"`
+	Topic   string   `json:"topic"`
 }
 
 // Load reads, decodes and validates path. Unknown fields are an error so that
@@ -141,16 +158,33 @@ func (c *Config) normalize() error {
 		}
 		switch o.Type {
 		case "graphite":
-			if o.Address == "" {
-				return fmt.Errorf("outputs[%d] (%s): address is required", i, o.Name)
+			if err := hostPort(i, o.Name, "address", o.Address); err != nil {
+				return err
+			}
+		case "statsd", "ganglia":
+			if err := hostPort(i, o.Name, "address", o.Address); err != nil {
+				return err
+			}
+		case "influxdb":
+			if err := o.checkInflux(i); err != nil {
+				return err
+			}
+		case "kafka":
+			if len(o.Brokers) == 0 || o.Topic == "" {
+				return fmt.Errorf("outputs[%d] (%s): brokers and topic are required", i, o.Name)
+			}
+			for _, b := range o.Brokers {
+				if err := hostPort(i, o.Name, "brokers entry", b); err != nil {
+					return err
+				}
 			}
 		case "prometheus":
-			if o.Listen == "" {
-				return fmt.Errorf("outputs[%d] (%s): listen is required", i, o.Name)
+			if err := hostPort(i, o.Name, "listen", o.Listen); err != nil {
+				return err
 			}
 		case "stdout":
 		default:
-			return fmt.Errorf("outputs[%d]: unknown type %q (graphite, prometheus, stdout)", i, o.Type)
+			return fmt.Errorf("outputs[%d]: unknown type %q (graphite, statsd, influxdb, ganglia, kafka, prometheus, stdout)", i, o.Type)
 		}
 	}
 	names := map[string]bool{}
@@ -196,6 +230,44 @@ func (c *Config) normalize() error {
 				return fmt.Errorf("servers[%d] (%s): unknown output %q", i, s.Name, n)
 			}
 		}
+	}
+	return nil
+}
+
+func (o *Output) checkInflux(i int) error {
+	u, err := url.Parse(o.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("outputs[%d] (%s): url must be an http(s) InfluxDB URL, got %q", i, o.Name, o.URL)
+	}
+	if (o.Bucket == "") == (o.Database == "") {
+		return fmt.Errorf("outputs[%d] (%s): set exactly one of bucket (InfluxDB 2) or database (InfluxDB 1)", i, o.Name)
+	}
+	if o.Token != "" && o.TokenEnv != "" || o.Password != "" && o.PasswordEnv != "" {
+		return fmt.Errorf("outputs[%d] (%s): set the secret directly or through its *Env field, not both", i, o.Name)
+	}
+	for _, e := range []struct {
+		env string
+		dst *string
+	}{{o.TokenEnv, &o.Token}, {o.PasswordEnv, &o.Password}} {
+		if e.env == "" {
+			continue
+		}
+		v, ok := os.LookupEnv(e.env)
+		if !ok {
+			return fmt.Errorf("outputs[%d] (%s): environment variable %s is not set", i, o.Name, e.env)
+		}
+		*e.dst = v
+	}
+	return nil
+}
+
+// hostPort checks that v is "host:port" (host may be empty, as in ":9101").
+func hostPort(i int, name, field, v string) error {
+	if v == "" {
+		return fmt.Errorf("outputs[%d] (%s): %s is required", i, name, field)
+	}
+	if _, port, err := net.SplitHostPort(v); err != nil || port == "" {
+		return fmt.Errorf("outputs[%d] (%s): %s must be host:port, got %q", i, name, field, v)
 	}
 	return nil
 }

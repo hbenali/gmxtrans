@@ -9,8 +9,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hbenali/gmxtrans/internal/config"
+	"github.com/hbenali/gmxtrans/internal/jolokia"
+	"github.com/hbenali/gmxtrans/internal/metric"
+	"github.com/hbenali/gmxtrans/internal/output"
 )
 
 func jolokiaStub(t *testing.T, user string) *httptest.Server {
@@ -56,5 +60,39 @@ func TestAuthFailureIsReported(t *testing.T) {
 	var out bytes.Buffer
 	if err := Run(context.Background(), cfg(t, ts.URL), slog.New(slog.NewTextHandler(io.Discard, nil)), &out, true); err == nil || out.Len() != 0 {
 		t.Fatalf("err=%v out=%q", err, out.String())
+	}
+}
+
+type recorder struct {
+	hadDeadline bool
+	n           int
+}
+
+func (r *recorder) Name() string { return "rec" }
+func (r *recorder) Close() error { return nil }
+func (r *recorder) Write(ctx context.Context, ms []metric.Metric) error {
+	_, r.hadDeadline = ctx.Deadline()
+	r.n = len(ms)
+	return nil
+}
+
+type readerFunc func(context.Context, []jolokia.Read) ([]jolokia.Result, error)
+
+func (f readerFunc) Read(ctx context.Context, r []jolokia.Read) ([]jolokia.Result, error) {
+	return f(ctx, r)
+}
+
+// The Jolokia timeout must not be inherited by the output writes.
+func TestWritesDoNotInheritCollectTimeout(t *testing.T) {
+	srv := config.Server{Name: "s", Timeout: config.Duration{Duration: time.Minute}, Queries: []config.Query{{Obj: "a:b=c"}}}
+	rd := readerFunc(func(context.Context, []jolokia.Read) ([]jolokia.Result, error) {
+		return []jolokia.Result{{Value: map[string]any{"V": 1.0}}}, nil
+	})
+	rec := &recorder{}
+	if !poll(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)), rd, srv, []output.Output{rec}) {
+		t.Fatal("poll failed")
+	}
+	if rec.n != 1 || rec.hadDeadline {
+		t.Fatalf("metrics=%d hadDeadline=%v", rec.n, rec.hadDeadline)
 	}
 }

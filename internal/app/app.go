@@ -67,9 +67,11 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, stdout io.Wr
 }
 
 func poll(ctx context.Context, log *slog.Logger, cl collect.Reader, srv config.Server, outs []output.Output) bool {
-	pctx, cancel := context.WithTimeout(ctx, srv.Timeout.Duration)
+	// The server timeout bounds the Jolokia request only. Outputs enforce
+	// their own timeouts, so a slow read cannot starve the writes.
+	cctx, cancel := context.WithTimeout(ctx, srv.Timeout.Duration)
 	defer cancel()
-	ms, errs, err := collect.Collect(pctx, cl, srv, time.Now())
+	ms, errs, err := collect.Collect(cctx, cl, srv, time.Now())
 	ok := true
 	if err != nil {
 		log.Error("poll failed", "server", srv.Name, "err", err)
@@ -80,7 +82,7 @@ func poll(ctx context.Context, log *slog.Logger, cl collect.Reader, srv config.S
 		ok = false
 	}
 	for _, o := range outs {
-		if err := o.Write(pctx, ms); err != nil {
+		if err := o.Write(ctx, ms); err != nil {
 			log.Error("write failed", "server", srv.Name, "output", o.Name(), "err", err)
 			ok = false
 		}
