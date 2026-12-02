@@ -81,3 +81,24 @@ func TestInfluxTokenEnv(t *testing.T) {
 		t.Fatalf("%v %+v", err, c)
 	}
 }
+
+func TestJMXURL(t *testing.T) {
+	native := strings.Replace(good, `"url":"http://h:8778/jolokia"`, `"jmxUrl":"service:jmx:rmi:///jndi/rmi://h:9999/jmxrmi"`, 1)
+	if _, err := Parse([]byte(native)); err != nil {
+		t.Fatalf("native JMX server rejected: %v", err)
+	}
+	for name, doc := range map[string]string{
+		"both":      strings.Replace(native, `"jmxUrl"`, `"url":"http://h/j","jmxUrl"`, 1),
+		"neither":   strings.Replace(good, `"url":"http://h:8778/jolokia",`, ``, 1),
+		"bad jmx":   strings.Replace(native, "service:jmx:", "rmi:", 1),
+		"bad field": strings.Replace(native, `"servers"`, `"jmxBridge":{"jav":"x"},"servers"`, 1),
+	} {
+		if _, err := Parse([]byte(doc)); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+	c, err := Parse([]byte(strings.Replace(native, `"servers"`, `"jmxBridge":{"java":"/opt/jdk/bin/java","classpath":["a.jar"],"jvmOptions":["-Xmx64m"]},"servers"`, 1)))
+	if err != nil || c.JMXBridge.Java != "/opt/jdk/bin/java" || len(c.JMXBridge.JVMOptions) != 1 {
+		t.Fatalf("%v %+v", err, c.JMXBridge)
+	}
+}

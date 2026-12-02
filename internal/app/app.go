@@ -11,6 +11,7 @@ import (
 
 	"github.com/hbenali/gmxtrans/internal/collect"
 	"github.com/hbenali/gmxtrans/internal/config"
+	"github.com/hbenali/gmxtrans/internal/jmxbridge"
 	"github.com/hbenali/gmxtrans/internal/jolokia"
 	"github.com/hbenali/gmxtrans/internal/output"
 )
@@ -29,12 +30,27 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, stdout io.Wr
 	}
 	defer closeAll(outs)
 
+	var bridge *jmxbridge.Bridge // started lazily, only if a server uses jmxUrl
+	defer func() {
+		if bridge != nil {
+			_ = bridge.Close()
+		}
+	}()
+
 	var failed bool
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, srv := range cfg.Servers {
 		targets := pick(outs, srv.Outputs)
-		cl := jolokia.New(srv.URL, srv.Username, srv.Password, srv.Timeout.Duration)
+		var cl collect.Reader
+		if srv.JMXURL != "" {
+			if bridge == nil {
+				bridge = jmxbridge.New(jmxbridge.Options{Java: cfg.JMXBridge.Java, Classpath: cfg.JMXBridge.Classpath, JVMOptions: cfg.JMXBridge.JVMOptions}, log)
+			}
+			cl = &jmxbridge.Target{Bridge: bridge, URL: srv.JMXURL, User: srv.Username, Pass: srv.Password}
+		} else {
+			cl = jolokia.New(srv.URL, srv.Username, srv.Password, srv.Timeout.Duration)
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

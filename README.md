@@ -4,13 +4,37 @@ A Go alternative to [jmxtrans](https://github.com/jmxtrans/jmxtrans): poll JMX M
 
 ## How it talks to JMX
 
-Native JMX uses Java RMI, which has no practical Go implementation. gmxtrans reads JMX through [Jolokia](https://jolokia.org), which exposes MBeans as JSON over HTTP. Attach the Jolokia JVM agent to the application you want to watch (or deploy the Jolokia WAR); gmxtrans needs only its URL. All queries of a server go out in **one bulk request** per poll.
+Native JMX uses Java RMI, which has no practical Go implementation. By default gmxtrans reads JMX through [Jolokia](https://jolokia.org), which exposes MBeans as JSON over HTTP. Attach the Jolokia JVM agent to the application you want to watch (or deploy the Jolokia WAR); gmxtrans needs only its URL. All queries of a server go out in **one bulk request** per poll.
 
 ```sh
 java -javaagent:jolokia-agent-jvm-<version>-javaagent.jar=port=8778,host=127.0.0.1 -jar app.jar
 ```
 
 Jolokia exposes a lot. Bind it to loopback or a private network and protect it (Jolokia's own `user`/`password` options plus gmxtrans `username`/`passwordEnv`).
+
+### Native JMX (RMI, JMXMP) through a Java helper
+
+For targets that only expose classic remote JMX (`-Dcom.sun.management.jmxremote.port=...`), set `jmxUrl` instead of `url`:
+
+```json
+{
+  "jmxBridge": { "java": "java" },
+  "servers": [{
+    "name": "app1",
+    "jmxUrl": "service:jmx:rmi:///jndi/rmi://app1:9999/jmxrmi",
+    "username": "monitor", "passwordEnv": "JMX_PASSWORD",
+    "queries": [{ "obj": "java.lang:type=Memory", "attr": ["HeapMemoryUsage"] }]
+  }],
+  "outputs": [{ "type": "stdout" }]
+}
+```
+
+gmxtrans embeds a small Java program (`internal/jmxbridge/JmxBridge.java`, JDK classes only, no jar to trust) and starts it with `java JmxBridge.java` the first time a server needs it. One helper JVM serves all native servers, connections are reused, and the helper is restarted if it dies. Queries, patterns, `keys`, `typeNames` and every output behave exactly as with Jolokia.
+
+- **Needs a JDK 11+ on the machine running gmxtrans** (`jmxBridge.java` points to the executable). The static binary and the distroless image do not contain one; use a base image with a JDK for this mode.
+- **JMXMP** (`service:jmx:jmxmp://host:port`) additionally needs the optional `jmxremote_optional.jar` (OpenDMK) listed in `jmxBridge.classpath`. This path is implemented but not tested.
+- **Security:** RMI deserializes objects sent by the server. Only point gmxtrans at JMX services you trust. The helper restricts deserialization to the classes JMX needs (`-Djdk.serialFilter`) and bounds network waits; `jmxBridge.jvmOptions` can override these flags. Use RMI over SSL or a private network, and a read-only JMX role.
+- Failures show up as `query failed ... jmx: ...` (for example `SecurityException: Authentication failed!`).
 
 ## Quick start
 
@@ -59,7 +83,7 @@ Metric name: `<prefix>.<server>.<alias-or-domain>.<typeName values>.<attribute>[
 
 ## Differences from jmxtrans
 
-- Reads through Jolokia, not RMI/JMXMP: no direct `service:jmx:rmi` URLs.
+- Jolokia is the default transport; RMI and JMXMP go through the Java helper described above, so they need a JDK.
 - No directory of JSON files, no Groovy/`typeNames` regex substitution, no query-level `outputWriters`; use `servers[].outputs`.
 
 ## Development

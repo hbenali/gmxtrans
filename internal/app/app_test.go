@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -94,5 +96,28 @@ func TestWritesDoNotInheritCollectTimeout(t *testing.T) {
 	}
 	if rec.n != 1 || rec.hadDeadline {
 		t.Fatalf("metrics=%d hadDeadline=%v", rec.n, rec.hadDeadline)
+	}
+}
+
+// A jmxUrl server is served by the Java helper (here a fake one) and flows
+// through the same collection and output path as a Jolokia server.
+func TestNativeJMXServer(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "java")
+	script := "#!/bin/bash\nwhile IFS= read -r line; do id=$(echo \"$line\" | cut -d' ' -f2); " +
+		"echo \"{\\\"id\\\":$id,\\\"value\\\":{\\\"HeapMemoryUsage\\\":{\\\"used\\\":7}}}\"; done\n"
+	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil { // #nosec G306 -- must be executable
+		t.Fatal(err)
+	}
+	c, err := config.Parse([]byte(`{"jmxBridge":{"java":"` + fake + `"},"servers":[{"name":"n","jmxUrl":"service:jmx:rmi:///jndi/rmi://h:1/jmxrmi",
+	 "queries":[{"obj":"java.lang:type=Memory","attr":["HeapMemoryUsage"]}]}],"outputs":[{"type":"stdout"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Run(context.Background(), c, slog.New(slog.NewTextHandler(io.Discard, nil)), &out, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "n.java.lang.Memory.HeapMemoryUsage.used 7 ") {
+		t.Fatalf("output %q", out.String())
 	}
 }

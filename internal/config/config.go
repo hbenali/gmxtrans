@@ -52,12 +52,24 @@ type Config struct {
 	Interval Duration `json:"interval"`
 	Servers  []Server `json:"servers"`
 	Outputs  []Output `json:"outputs"`
+	// JMXBridge configures the Java helper used by servers that set jmxUrl.
+	JMXBridge JMXBridge `json:"jmxBridge"`
+}
+
+// JMXBridge describes how to start the Java helper for native JMX.
+type JMXBridge struct {
+	Java      string   `json:"java"`      // java executable (default "java", JDK 11+)
+	Classpath []string `json:"classpath"` // extra jars, e.g. jmxremote_optional.jar for JMXMP
+	// JVMOptions are appended after the built-in flags (timeouts, deserialization
+	// filter), so a later -D overrides them.
+	JVMOptions []string `json:"jvmOptions"`
 }
 
 // Server is one Jolokia endpoint and the queries to run against it.
 type Server struct {
 	Name        string   `json:"name"`
-	URL         string   `json:"url"`
+	URL         string   `json:"url"`    // Jolokia endpoint (http/https)
+	JMXURL      string   `json:"jmxUrl"` // native JMX service URL (RMI, JMXMP); instead of url
 	Username    string   `json:"username"`
 	Password    string   `json:"password"`
 	PasswordEnv string   `json:"passwordEnv"` // read the password from this environment variable
@@ -197,9 +209,18 @@ func (c *Config) normalize() error {
 			return fmt.Errorf("servers[%d]: duplicate server name %q", i, s.Name)
 		}
 		names[s.Name] = true
-		u, err := url.Parse(s.URL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("servers[%d] (%s): url must be an http(s) Jolokia URL, got %q", i, s.Name, s.URL)
+		switch {
+		case s.URL != "" && s.JMXURL != "":
+			return fmt.Errorf("servers[%d] (%s): set url (Jolokia) or jmxUrl (native JMX), not both", i, s.Name)
+		case s.JMXURL != "":
+			if !strings.HasPrefix(s.JMXURL, "service:jmx:") {
+				return fmt.Errorf("servers[%d] (%s): jmxUrl must start with service:jmx:, got %q", i, s.Name, s.JMXURL)
+			}
+		default:
+			u, err := url.Parse(s.URL)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return fmt.Errorf("servers[%d] (%s): url must be an http(s) Jolokia URL (or set jmxUrl), got %q", i, s.Name, s.URL)
+			}
 		}
 		if s.Password != "" && s.PasswordEnv != "" {
 			return fmt.Errorf("servers[%d] (%s): set password or passwordEnv, not both", i, s.Name)
