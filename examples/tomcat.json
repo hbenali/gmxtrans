@@ -1,0 +1,21 @@
+{
+  "interval": "30s",
+  "servers": [
+    {
+      "name": "tomcat1",
+      "url": "http://localhost:8778/jolokia",
+      "username": "monitor",
+      "passwordEnv": "JOLOKIA_PASSWORD",
+      "queries": [
+        { "obj": "java.lang:type=Memory", "attr": ["HeapMemoryUsage", "NonHeapMemoryUsage"], "keys": ["used", "max"], "resultAlias": "memory" },
+        { "obj": "java.lang:type=Threading", "attr": ["ThreadCount", "DaemonThreadCount"] },
+        { "obj": "java.lang:type=GarbageCollector,name=*", "attr": ["CollectionCount", "CollectionTime"], "typeNames": ["name"], "resultAlias": "gc" },
+        { "obj": "Catalina:type=ThreadPool,name=*", "attr": ["currentThreadCount", "currentThreadsBusy"], "typeNames": ["name"], "resultAlias": "tomcat.pool" }
+      ]
+    }
+  ],
+  "outputs": [
+    { "type": "graphite", "address": "graphite.example.org:2003", "prefix": "servers" },
+    { "type": "prometheus", "listen": ":9101", "prefix": "jmx", "ttl": "5m" }
+  ]
+}
